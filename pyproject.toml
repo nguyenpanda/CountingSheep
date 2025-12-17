@@ -1,0 +1,17 @@
+[project]
+name = "spreading"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "matplotlib>=3.10.8",
+    "nguyenpanda>=1.0.0",
+    "notebook>=7.5.1",
+    "numpy>=2.3.5",
+    "opencv-python>=4.11.0.86",
+    "pandas>=2.3.3",
+    "pillow>=12.0.0",
+    "streamlit>=1.52.1",
+    "streamlit-drawable-canvas>=0.9.3",
+]
