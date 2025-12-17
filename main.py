@@ -5,6 +5,19 @@ from nguyenpanda.swan import red, green
 
 import sheep
 
+def get_screen_size():
+    try:
+        import tkinter as tk
+        root = tk.Tk()
+        root.withdraw()
+        sw = root.winfo_screenwidth()
+        sh = root.winfo_screenheight()
+        root.destroy()
+        return int(sw), int(sh)
+    except Exception:
+        return 1366, 768
+
+
 def main():
     parser = argparse.ArgumentParser(description='Run Sheep GUI for white spread analysis')
     parser.add_argument(

@@ -1,10 +1,40 @@
 from .processor import ImageProcessor
+from .SIFT import SiftRulerRectifier
 from .utils import order_points, color_for_idx
-
 import cv2
 import numpy as np
-
 from nguyenpanda.swan import green, blue, yellow
+
+
+def get_screen_size():
+    try:
+        import tkinter as tk
+        root = tk.Tk()
+        root.withdraw()
+        sw = root.winfo_screenwidth()
+        sh = root.winfo_screenheight()
+        root.destroy()
+        return int(sw), int(sh)
+    except Exception:
+        return 1366, 768
+
+
+def compute_display_scale(img_w, img_h, max_w, max_h):
+    return float(min(max_w / img_w, max_h / img_h, 1.0))
+
+
+def resize_to_fit(img_bgr, max_w, max_h):
+    h, w = img_bgr.shape[:2]
+    s = compute_display_scale(w, h, max_w, max_h)
+    if s >= 0.999999:
+        return img_bgr, 1.0
+    resized = cv2.resize(
+        img_bgr,
+        (int(round(w * s)), int(round(h * s))),
+        interpolation=cv2.INTER_AREA
+    )
+    return resized, s
+
 
 class GUI:
 
@@ -12,64 +42,160 @@ class GUI:
         self.img_paths = img_paths
         self.topk = topk
         assert topk <= 9, f'topk must <= 10'
+
         self.processor = ImageProcessor(topk=topk)
+        self.ruler_rectifier =  (
+            template_path="D:\\HCMUT\\HK251\\ComputerVision\\Spreading\\template\\masked_roi_2.png",
+            min_match_count=10,
+            ratio_test=0.7,
+            ransac_reproj_thresh=3.0,
+            mask_thr=245,
+            debug=False,
+        )
+
         self.points = []
         self.img_display = None
         self.use_model = True
         self.current_idx = 0
 
-    def draw_overlay(self, img, pts, contours=None, ranks=None, best_rank=None, manual=False):
-        overlay = img.copy()
+        # will be set per-image in run()
+        self.img = None            # original
+        self.base = None           # rectified or original
+        self.base_disp = None      # resized display version of base
+        self.disp_scale = 1.0
 
-        if len(pts) == 4:
-            cv2.polylines(overlay, [order_points(pts).astype(np.int32)], True, (0, 0, 255), 2)
+    # ----------------------------
+    # Scale handlers (display <-> base)
+    # ----------------------------
+    def _to_base(self, x_disp, y_disp):
+        """display coords -> base coords"""
+        s = self.disp_scale
+        return int(round(x_disp / s)), int(round(y_disp / s))
 
-        for i, (x, y) in enumerate(pts):
+    def _to_disp_pt(self, pt_base):
+        """base point -> display point"""
+        s = self.disp_scale
+        x, y = pt_base
+        return int(round(x * s)), int(round(y * s))
+
+    def _to_disp_cnt(self, cnt_base):
+        """base contour -> display contour (scaled)"""
+        s = self.disp_scale
+        return (cnt_base.astype(np.float32) * s).astype(np.int32)
+
+    # ----------------------------
+    # Drawing
+    # ----------------------------
+    def draw_overlay(self, img_disp, pts_base, contours=None, ranks=None, best_rank=None, manual=False):
+        overlay = img_disp.copy()
+
+        # scale points for display drawing
+        pts_disp = [self._to_disp_pt(p) for p in pts_base]
+
+        if len(pts_disp) == 4:
+            cv2.polylines(
+                overlay,
+                [order_points(np.array(pts_disp)).astype(np.int32)],
+                True,
+                (0, 0, 255),
+                2
+            )
+
+        for i, (x, y) in enumerate(pts_disp):
             cv2.circle(overlay, (x, y), 8, (0, 0, 255), -1)
-            cv2.putText(overlay, str(i + 1), (x + 6, y - 6),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 3)
+            cv2.putText(
+                overlay, str(i + 1), (x + 6, y - 6),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 3
+            )
 
-        if contours and ranks:
+        # scale contours for display drawing
+        if contours is not None and ranks is not None:
             for r, idx in enumerate(ranks):
-                cnt = contours[idx]
+                cnt_disp = self._to_disp_cnt(contours[idx])
                 color = color_for_idx(r)
                 thick = 8 if r == best_rank else 2
-                cv2.drawContours(overlay, [cnt], -1, color, thick)
-                x, y, w, h = cv2.boundingRect(cnt)
-                cv2.putText(overlay, f'{r+1}', (x, y - 5), cv2.FONT_HERSHEY_SIMPLEX, 0.8, color, 2)
+                cv2.drawContours(overlay, [cnt_disp], -1, color, thick)
+
+                x, y, w, h = cv2.boundingRect(cnt_disp)
+                cv2.putText(
+                    overlay, f'{r + 1}', (x, y - 5),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.8, color, 2
+                )
 
         mode_text = 'MANUAL MODE' if manual else f'MODEL MODE (1-{self.topk} choose, y = pick 1)'
         lines = [
             mode_text,
             'Left click: add point',
             'z: undo   y: confirm   m: manual   b: back   q: quit',
-            f'Points: {len(pts)} / 4'
+            f'Points: {len(pts_base)} / 4'
         ]
 
         y0 = 35
         for l in lines:
-            cv2.putText(overlay, l, (10, y0), cv2.FONT_HERSHEY_SIMPLEX, 0.75, (255, 0, 0), 2)
+            cv2.putText(
+                overlay, l, (10, y0),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.75, (255, 0, 0), 2
+            )
             y0 += 28
 
         return overlay
 
+    # ----------------------------
+    # Mouse
+    # ----------------------------
     def mouse_callback(self, event, x, y, flags, param):
         if event == cv2.EVENT_LBUTTONDOWN and len(self.points) < 4:
-            self.points.append((x, y))
-            self.img_display = self.draw_overlay(self.img, self.points, manual=True)
+            xb, yb = self._to_base(x, y)               # display -> base
+            self.points.append((xb, yb))               # store in base coords
+            self.img_display = self.draw_overlay(self.base_disp, self.points, manual=True)
 
+    # ----------------------------
+    # Main loop
+    # ----------------------------
     def run(self):
+
         while 0 <= self.current_idx < len(self.img_paths):
             self.img = cv2.imread(str(self.img_paths[self.current_idx]))
+            if self.img is None:
+                print(yellow(f"Failed to read: {self.img_paths[self.current_idx]}"))
+                self.current_idx += 1
+                continue
+
+            # ----------------------------
+            # SIFT rectification (base image for detection + UI)
+            # ----------------------------
+            rect_res = self.ruler_rectifier.rectify(
+                self.img,
+                expand_canvas=True,  # no cropping
+                border_value=(0, 0, 0),
+            )
+            self.base = rect_res.rectified if rect_res.ok else self.img
+
+            # ----------------------------
+            # Resize base image for display
+            # ----------------------------
+            sw, sh = get_screen_size()
+            max_w, max_h = int(sw * 0.5), int(sh * 0.5)
+            self.base_disp, self.disp_scale = resize_to_fit(self.base, max_w, max_h)
+
+            # ----------------------------
+            # Detect
+            # ----------------------------
             self.points = []
             self.use_model = True
 
-            self.points, auto_contours, ranks, best_rank = self.processor.auto_detect(self.img)
+            self.points, auto_contours, ranks, best_rank = self.processor.auto_detect(self.base)
 
-            self.img_display = self.draw_overlay(self.img, self.points, contours=auto_contours,
-                                                 ranks=ranks, best_rank=best_rank, manual=False)
+            self.img_display = self.draw_overlay(
+                self.base_disp,
+                self.points,
+                contours=auto_contours,
+                ranks=ranks,
+                best_rank=best_rank,
+                manual=False
+            )
 
-            cv2.namedWindow('Select')
+            cv2.namedWindow('Select', cv2.WINDOW_AUTOSIZE)
             cv2.setMouseCallback('Select', self.mouse_callback)
 
             action = None
@@ -81,40 +207,59 @@ class GUI:
                 if k == ord('m'):
                     self.use_model = False
                     self.points = []
-                    self.img_display = self.draw_overlay(self.img, self.points, manual=True)
+                    self.img_display = self.draw_overlay(self.base_disp, self.points, manual=True)
+
                 elif k == ord('a'):
                     action = 'undo'
                     break
+
                 elif k == ord('z') and self.points and not self.use_model:
                     self.points.pop()
-                    self.img_display = self.draw_overlay(self.img, self.points, manual=True)
+                    self.img_display = self.draw_overlay(self.base_disp, self.points, manual=True)
+
                 elif ord('1') <= k <= ord(str(self.topk)) and self.use_model:
                     idx = k - ord('1')
                     if idx < len(ranks):
                         best_rank = idx
-                        self.img_display = self.draw_overlay(self.img, self.points,
-                                                             contours=auto_contours,
-                                                             ranks=ranks, best_rank=best_rank)
+                        self.img_display = self.draw_overlay(
+                            self.base_disp,
+                            self.points,
+                            contours=auto_contours,
+                            ranks=ranks,
+                            best_rank=best_rank,
+                            manual=False
+                        )
+
                 elif k == ord('y'):
                     if self.use_model and auto_contours:
                         chosen = auto_contours[ranks[best_rank]]
-                    elif not self.use_model and len(self.points) == 4:
-                        mask = self.processor.segment_spread(self.img, self.points)
+
+                    elif (not self.use_model) and len(self.points) == 4:
+                        # IMPORTANT: segment using base image because points are in base coords
+                        mask = self.processor.segment_spread(self.base, self.points)
                         cs, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+                        if not cs:
+                            print(yellow("No contour found from manual mask"))
+                            continue
                         chosen = max(cs, key=cv2.contourArea)
+
                     else:
                         print(yellow('Need valid selection'))
                         continue
 
-                    overlay = self.img.copy()
-                    cv2.drawContours(overlay, [chosen], -1, (0, 255, 0), 3)
+                    # show final on resized display
+                    overlay = self.base_disp.copy()
+                    cv2.drawContours(overlay, [self._to_disp_cnt(chosen)], -1, (0, 255, 0), 3)
                     cv2.imshow('Final', overlay)
 
                     while True:
                         kk = cv2.waitKey(0) & 0xFF
                         if kk == ord('y'):
                             action = 'next'
-                            print(f'Contour area of {blue(self.img_paths[self.current_idx])} = {blue(cv2.contourArea(chosen))} pixel')
+                            print(
+                                f'Contour area of {blue(self.img_paths[self.current_idx])} = '
+                                f'{blue(cv2.contourArea(chosen))} pixel'
+                            )
                             break
                         elif kk == ord('b'):
                             action = 'back'
@@ -126,6 +271,7 @@ class GUI:
                             action = 'quit'
                             break
                     break
+
                 elif k == ord('q'):
                     action = 'quit'
                     break
@@ -134,7 +280,7 @@ class GUI:
 
             if action == 'next':
                 self.current_idx += 1
-            if action == 'undo':
+            elif action == 'undo':
                 self.current_idx = self.current_idx
             elif action == 'back':
                 self.current_idx = max(0, self.current_idx - 1)
