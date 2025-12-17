@@ -215,6 +215,17 @@ class GUI:
                     self.points = []
                     self.img_display = self.draw_overlay(self.base_disp, self.points, manual=True)
 
+                elif k == ord('d'):
+                    # Show debug rectification visualization
+                    debug_img = self.ruler_rectifier.debug_rectification(self.img)
+                    if debug_img is not None:
+                        cv2.imshow('Debug Rectification', debug_img)
+                        print(green("Press any key to close debug window..."))
+                        cv2.waitKey(0)
+                        cv2.destroyWindow('Debug Rectification')
+                    else:
+                        print(yellow("Debug visualization failed (no/bad matches)"))
+
                 elif k == ord('a'):
                     action = 'undo'
                     break
@@ -262,9 +273,16 @@ class GUI:
                         kk = cv2.waitKey(0) & 0xFF
                         if kk == ord('y'):
                             action = 'next'
+                            
+                            # Compute area using calibration factor
+                            areas = self.ruler_rectifier.compute_contour_area(chosen)
+                            
                             print(
-                                f'Contour area of {blue(self.img_paths[self.current_idx])} = '
-                                f'{blue(cv2.contourArea(chosen))} pixel'
+                                f'Contour of {blue(self.img_paths[self.current_idx])}:\n'
+                                f'  Area: {blue(areas["area_px2"])} pixel²\n'
+                                f'  Area: {blue(areas["area_mm2"])} mm²\n'
+                                f'  Area: {blue(areas["area_cm2"])} cm²\n'
+                                f'  Scale: {blue(areas["mm_per_px"])} mm/px'
                             )
                             break
                         elif kk == ord('b'):

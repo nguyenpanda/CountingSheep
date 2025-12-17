@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, Tuple, Union, Dict, List
+import json
 
 import cv2
 import numpy as np
@@ -29,6 +30,7 @@ class TemplateEntry:
     kp: list
     des: np.ndarray
     corners: np.ndarray  # (4,1,2)
+    mm_per_px: float = 1.0  # pixel to mm conversion factor
 
 
 def _order_quad_xy(pts: np.ndarray) -> np.ndarray:
@@ -104,6 +106,35 @@ def warp_full_image(
     return warped_full, H_total, (tx, ty)
 
 
+def _load_metadata(template_path: Path) -> Dict:
+    """
+    Load metadata for a template from the corresponding _metadata.json file.
+    
+    Args:
+        template_path: Path to the template image (e.g., '4_template.jpg')
+    
+    Returns:
+        Dictionary with metadata including mm_per_px, or empty dict if not found
+    """
+    stem = template_path.stem
+    # Remove '_template' suffix to get the base name
+    if stem.endswith("_template"):
+        base_name = stem[:-9]  # Remove '_template'
+    else:
+        base_name = stem
+    
+    metadata_path = template_path.parent / f"{base_name}_metadata.json"
+    
+    if not metadata_path.exists():
+        return {}
+    
+    try:
+        with open(metadata_path, 'r') as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
 class SiftRulerRectifier:
     """
     Template can be a single image OR a directory of template images.
@@ -157,6 +188,10 @@ class SiftRulerRectifier:
 
         entries: List[TemplateEntry] = []
         for tp in paths:
+            # Check if file_name end with "mask"
+            if tp.stem.endswith("mask"):
+                continue
+
             gray = cv2.imread(str(tp), cv2.IMREAD_GRAYSCALE)
             if gray is None:
                 continue
@@ -171,9 +206,14 @@ class SiftRulerRectifier:
             h, w = gray.shape
             corners = np.float32([[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]]).reshape(-1, 1, 2)
 
+            # Load metadata to get mm_per_px
+            metadata = _load_metadata(tp)
+            mm_per_px = float(metadata.get("mm_per_px", 1.0))
+
             entries.append(TemplateEntry(
                 path=tp, gray=gray, g=g, mask=mask,
-                kp=kp, des=des, corners=corners
+                kp=kp, des=des, corners=corners,
+                mm_per_px=mm_per_px
             ))
         return entries
 
@@ -266,6 +306,119 @@ class SiftRulerRectifier:
         }
         return True, H, ranks, projected
 
+    def debug_rectification(self, img_bgr: np.ndarray) -> Optional[np.ndarray]:
+        """
+        Create a debug visualization showing template matching and rectification.
+        
+        Args:
+            img_bgr: Input image in BGR
+        
+        Returns:
+            Visualization image showing:
+            - Template image with keypoints
+            - Target image with keypoints and matches
+            - Projected template region on target image
+            - Statistics (good matches, inliers, ratio)
+        """
+        # Get template
+        tmpl = self.active_template()
+        
+        # Convert input to grayscale
+        if img_bgr.ndim == 3:
+            img_gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
+        else:
+            img_gray = img_bgr.copy()
+        
+        # Get mask and features from target image
+        g2, m2 = _ruler_mask(img_gray, thr=self.mask_thr)
+        kp2, des2 = self.sift.detectAndCompute(g2, m2)
+        
+        # Get template features
+        kp1, des1 = tmpl.kp, tmpl.des
+        
+        # Match features
+        if des2 is None or len(kp2) == 0:
+            return None
+        
+        matches = self.flann.knnMatch(des1, des2, k=2)
+        
+        # Apply Lowe ratio test
+        good = []
+        for pair in matches:
+            if len(pair) != 2:
+                continue
+            m, n = pair
+            if m.distance < self.ratio_test * n.distance:
+                good.append(m)
+        
+        print(f"Good matches: {len(good)}")
+        
+        # Try to compute homography
+        matchesMask = None
+        projected_quad = None
+        
+        if len(good) >= self.min_match_count:
+            src_pts = np.float32([kp1[m.queryIdx].pt for m in good]).reshape(-1, 1, 2)
+            dst_pts = np.float32([kp2[m.trainIdx].pt for m in good]).reshape(-1, 1, 2)
+            
+            H, inlier_mask = cv2.findHomography(src_pts, dst_pts, cv2.RANSAC, self.ransac_reproj_thresh)
+            
+            if H is not None and inlier_mask is not None:
+                matchesMask = inlier_mask.ravel().tolist()
+                inliers = int(np.sum(inlier_mask))
+                print(f"Inliers: {inliers} / {len(good)}")
+                
+                # Project template corners
+                projected = cv2.perspectiveTransform(tmpl.corners, H)
+                projected_quad = np.int32(projected)
+            else:
+                print("Homography failed (H is None).")
+        else:
+            print(f"Not enough matches: {len(good)} / {self.min_match_count}")
+        
+        # Draw matches
+        img2_draw = cv2.cvtColor(img_gray, cv2.COLOR_GRAY2BGR)
+        
+        if projected_quad is not None:
+            cv2.polylines(img2_draw, [projected_quad], True, (0, 255, 0), 3, cv2.LINE_AA)
+        
+        draw_params = dict(
+            matchColor=(0, 255, 0),
+            singlePointColor=None,
+            matchesMask=matchesMask,
+            flags=2
+        )
+        
+        img1_draw = cv2.cvtColor(tmpl.gray, cv2.COLOR_GRAY2BGR)
+        img_matches = cv2.drawMatches(
+            img1_draw, kp1,
+            img2_draw, kp2,
+            good, None,
+            **draw_params
+        )
+        
+        # Scale to fit screen
+        h, w = img_matches.shape[:2]
+        try:
+            import tkinter as tk
+            root = tk.Tk()
+            root.withdraw()
+            screen_w = root.winfo_screenwidth()
+            screen_h = root.winfo_screenheight()
+            root.destroy()
+        except Exception:
+            screen_w, screen_h = 1366, 768
+        
+        max_w = int(screen_w * 0.95)
+        max_h = int(screen_h * 0.9)
+        scale = min(max_w / w, max_h / h, 1.0)
+        
+        if scale < 0.99:
+            scaled = cv2.resize(img_matches, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
+            return scaled
+        
+        return img_matches
+
     def rectify(
         self,
         img_bgr: np.ndarray,
@@ -308,5 +461,34 @@ class SiftRulerRectifier:
             inlier_ratio=float(ranks.get("inlier_ratio", 0.0)),
             debug_vis=debug_vis
         )
+
+    def compute_contour_area(self, contour: np.ndarray) -> Dict[str, float]:
+        """
+        Compute the area of a contour in both pixels and millimeters.
+        
+        Args:
+            contour: OpenCV contour (typically from cv2.findContours)
+        
+        Returns:
+            Dictionary with:
+              - area_px2: Area in pixels squared
+              - area_mm2: Area in millimeters squared
+              - area_cm2: Area in square centimeters
+              - mm_per_px: The calibration factor used
+        """
+        tmpl = self.active_template()
+        mm_per_px = tmpl.mm_per_px
+        
+        area_px2 = float(cv2.contourArea(contour))
+        area_mm2 = area_px2 * (mm_per_px ** 2)
+        area_cm2 = area_mm2 / 100.0
+        
+        return {
+            "area_px2": area_px2,
+            "area_mm2": area_mm2,
+            "area_cm2": area_cm2,
+            "mm_per_px": mm_per_px,
+        }
+    
     
     
