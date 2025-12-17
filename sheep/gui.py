@@ -38,14 +38,16 @@ def resize_to_fit(img_bgr, max_w, max_h):
 
 class GUI:
 
-    def __init__(self, img_paths, topk=3):
+    def __init__(self, img_paths, 
+                templates_path="./template",
+                topk=3):
         self.img_paths = img_paths
         self.topk = topk
         assert topk <= 9, f'topk must <= 10'
 
         self.processor = ImageProcessor(topk=topk)
-        self.ruler_rectifier =  (
-            template_path="D:\\HCMUT\\HK251\\ComputerVision\\Spreading\\template\\masked_roi_2.png",
+        self.ruler_rectifier = SiftRulerRectifier(
+            templates_path=templates_path,
             min_match_count=10,
             ratio_test=0.7,
             ransac_reproj_thresh=3.0,
@@ -160,6 +162,10 @@ class GUI:
                 print(yellow(f"Failed to read: {self.img_paths[self.current_idx]}"))
                 self.current_idx += 1
                 continue
+
+            sel = self._show_template_selector()
+            if sel == "quit":
+                break
 
             # ----------------------------
             # SIFT rectification (base image for detection + UI)
@@ -286,3 +292,60 @@ class GUI:
                 self.current_idx = max(0, self.current_idx - 1)
             elif action == 'quit':
                 break
+    
+    def _show_template_selector(self):
+        """
+        Show current template; allow switching before proceeding.
+
+        Keys:
+        n / right arrow : next template
+        p / left arrow  : previous template
+        1..9            : pick template index (1-based) if available
+        y / Enter       : confirm & proceed
+        q               : quit
+        """
+        win = "Template"
+        cv2.namedWindow(win, cv2.WINDOW_AUTOSIZE)
+
+        while True:
+            tmpl = self.ruler_rectifier.active_template()
+            # show template as BGR for overlay text
+            vis = cv2.cvtColor(tmpl.gray, cv2.COLOR_GRAY2BGR)
+
+            # resize to fit screen-ish (reuse your helpers)
+            sw, sh = get_screen_size()
+            max_w, max_h = int(sw * 0.5), int(sh * 0.5)
+            vis, _ = resize_to_fit(vis, max_w, max_h)
+
+            lines = [
+                f"TEMPLATE {self.ruler_rectifier.active_idx + 1}/{self.ruler_rectifier.template_count()}",
+                f"{tmpl.path.name}",
+                "n/->: next   p/<-: prev   1..9: pick",
+                "y or Enter: confirm   q: quit",
+            ]
+            y0 = 30
+            for l in lines:
+                cv2.putText(vis, l, (10, y0), cv2.FONT_HERSHEY_SIMPLEX, 0.75, (0, 255, 255), 2)
+                y0 += 28
+
+            cv2.imshow(win, vis)
+            k = cv2.waitKey(0) & 0xFF
+
+            if k == ord('q'):
+                cv2.destroyWindow(win)
+                return "quit"
+
+            if k in (ord('y'), 13):  # 13 = Enter
+                cv2.destroyWindow(win)
+                return "ok"
+
+            if k in (ord('n'), 83):  # 83 often right arrow in some OpenCV builds; keep n as main
+                self.ruler_rectifier.next_template()
+
+            elif k in (ord('p'), 81):  # 81 often left arrow
+                self.ruler_rectifier.prev_template()
+
+            elif ord('1') <= k <= ord('9'):
+                idx = (k - ord('1'))
+                if idx < self.ruler_rectifier.template_count():
+                    self.ruler_rectifier.set_template(idx)
