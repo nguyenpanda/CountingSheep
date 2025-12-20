@@ -62,9 +62,11 @@ class GUI:
 
         # will be set per-image in run()
         self.img = None            # original
+        self.img_disp = None       # resized original for display
         self.base = None           # rectified or original
         self.base_disp = None      # resized display version of base
         self.disp_scale = 1.0
+        self.disp_scale_orig = 1.0  # scale for original image display
 
     # ----------------------------
     # Scale handlers (display <-> base)
@@ -157,19 +159,77 @@ class GUI:
     def run(self):
 
         while 0 <= self.current_idx < len(self.img_paths):
+            print(green(f"\nProcessing image {self.current_idx + 1}/{len(self.img_paths)}: {self.img_paths[self.current_idx]}"))
             self.img = cv2.imread(str(self.img_paths[self.current_idx]))
             if self.img is None:
                 print(yellow(f"Failed to read: {self.img_paths[self.current_idx]}"))
                 self.current_idx += 1
                 continue
 
-            sel = self._show_template_selector()
-            if sel == "quit":
-                break
+            # ----------------------------
+            # Resize original image for display
+            # ----------------------------
+            print(green("Preparing UI..."))
+            sw, sh = get_screen_size()
+            max_w, max_h = int(sw * 0.5), int(sh * 0.5)
+            self.img_disp, self.disp_scale_orig = resize_to_fit(self.img, max_w, max_h)
+
+            # ----------------------------
+            # Show original image in main window + template selector in second window
+            # ----------------------------
+            template_confirmed = False
+            cv2.namedWindow('Image', cv2.WINDOW_AUTOSIZE)
+            cv2.namedWindow('Template Selector', cv2.WINDOW_AUTOSIZE)
+            
+            print(green("Select template and confirm. Keys: n/p: switch, 1-9: pick, y/Enter: confirm, q: quit"))
+            while not template_confirmed:
+                # Main window: show original image
+                cv2.imshow('Image', self.img_disp)
+                
+                # Template selector window: show template with overlay
+                tmpl = self.ruler_rectifier.active_template()
+                vis = cv2.cvtColor(tmpl.gray, cv2.COLOR_GRAY2BGR)
+                vis, _ = resize_to_fit(vis, max_w, max_h)
+                
+                lines = [
+                    f"TEMPLATE {self.ruler_rectifier.active_idx + 1}/{self.ruler_rectifier.template_count()}",
+                    f"{tmpl.path.name}",
+                    "n/->: next   p/<-: prev   1..9: pick",
+                    "y or Enter: confirm template   q: quit",
+                ]
+                y0 = 30
+                for l in lines:
+                    cv2.putText(vis, l, (10, y0), cv2.FONT_HERSHEY_SIMPLEX, 0.75, (0, 255, 255), 2)
+                    y0 += 28
+
+                cv2.imshow('Template Selector', vis)
+                k = cv2.waitKey(1) & 0xFF
+
+                if k == ord('q'):
+                    cv2.destroyAllWindows()
+                    return
+
+                if k in (ord('y'), 13):  # 13 = Enter
+                    template_confirmed = True
+                    cv2.destroyWindow('Image')
+                    cv2.destroyWindow('Template Selector')
+                    break
+
+                if k in (ord('n'), 83):  # 83 often right arrow in some OpenCV builds
+                    self.ruler_rectifier.next_template()
+
+                elif k in (ord('p'), 81):  # 81 often left arrow
+                    self.ruler_rectifier.prev_template()
+
+                elif ord('1') <= k <= ord('9'):
+                    idx = (k - ord('1'))
+                    if idx < self.ruler_rectifier.template_count():
+                        self.ruler_rectifier.set_template(idx)
 
             # ----------------------------
             # SIFT rectification (base image for detection + UI)
             # ----------------------------
+            print(green("Performing SIFT-based ruler rectification..."))
             rect_res = self.ruler_rectifier.rectify(
                 self.img,
                 expand_canvas=True,  # no cropping
@@ -180,18 +240,17 @@ class GUI:
             # ----------------------------
             # Resize base image for display
             # ----------------------------
-            sw, sh = get_screen_size()
-            max_w, max_h = int(sw * 0.5), int(sh * 0.5)
             self.base_disp, self.disp_scale = resize_to_fit(self.base, max_w, max_h)
 
             # ----------------------------
             # Detect
             # ----------------------------
+            print(green("Starting selection UI..."))
             self.points = []
             self.use_model = True
 
             self.points, auto_contours, ranks, best_rank = self.processor.auto_detect(self.base)
-
+            print(f"Auto-detected {len(self.points)} points using model")
             self.img_display = self.draw_overlay(
                 self.base_disp,
                 self.points,
@@ -200,12 +259,12 @@ class GUI:
                 best_rank=best_rank,
                 manual=False
             )
-
+            
             cv2.namedWindow('Select', cv2.WINDOW_AUTOSIZE)
             cv2.setMouseCallback('Select', self.mouse_callback)
 
             action = None
-
+            print(green("Instructions:"))
             while True:
                 cv2.imshow('Select', self.img_display)
                 k = cv2.waitKey(1) & 0xFF
@@ -282,7 +341,8 @@ class GUI:
                                 f'  Area: {blue(areas["area_px2"])} pixel²\n'
                                 f'  Area: {blue(areas["area_mm2"])} mm²\n'
                                 f'  Area: {blue(areas["area_cm2"])} cm²\n'
-                                f'  Scale: {blue(areas["mm_per_px"])} mm/px'
+                                f'  Scale: {blue(areas["mm_per_px"])} mm/px\n'
+                                f'  Relative error: {blue( (areas["area_mm2"]-625) / 625 * 100)} %\n' 
                             )
                             break
                         elif kk == ord('b'):

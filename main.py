@@ -44,6 +44,7 @@ def main():
         return
 
     IMG_ROOT = sorted(list(dataset_path.glob('**/*.jpg')))
+    # IMG_ROOT = [Path("D:\\HCMUT\\HK251\\ComputerVision\\Spreading\\20251002\\C1\\33.jpg")]
     if not IMG_ROOT:
         print(red(f'No images found in "{dataset_path}"'))
         return

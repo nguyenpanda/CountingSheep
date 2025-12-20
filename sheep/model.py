@@ -139,7 +139,6 @@ class FloodFill(Model):
 
 
 class AutoDetectBackGroundModel:
-
     def __init__(self):
         self.bg_contour_model = ForwardModel([
 			OpenAsHSV(),
