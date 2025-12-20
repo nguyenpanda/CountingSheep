@@ -43,7 +43,13 @@ def main():
         print(red(f'Dataset folder "{dataset_path}" does not exist or is not a directory.'))
         return
 
-    IMG_ROOT = sorted(list(dataset_path.glob('**/*.jpg')))
+    # Grab all image files (jpg, jpeg, png, bmp, tiff, etc.)
+    IMG_ROOT = sorted(list(dataset_path.glob('**/*.jpg')) +
+                      list(dataset_path.glob('**/*.jpeg')) +
+                      list(dataset_path.glob('**/*.png')) +
+                      list(dataset_path.glob('**/*.bmp')) +
+                      list(dataset_path.glob('**/*.tiff')) +
+                      list(dataset_path.glob('**/*.tif')))
     # IMG_ROOT = [Path("D:\\HCMUT\\HK251\\ComputerVision\\Spreading\\20251002\\C1\\33.jpg")]
     if not IMG_ROOT:
         print(red(f'No images found in "{dataset_path}"'))
