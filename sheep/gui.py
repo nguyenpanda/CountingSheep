@@ -20,19 +20,23 @@ def get_screen_size():
 
 
 def compute_display_scale(img_w, img_h, max_w, max_h):
-    return float(min(max_w / img_w, max_h / img_h, 1.0))
+    """Compute scale to fit image within max dimensions.
+    Returns scale > 1 to enlarge small images, < 1 to shrink large images."""
+    return float(min(max_w / img_w, max_h / img_h))
 
 
 def resize_to_fit(img_bgr, max_w, max_h):
+    """Resize image to fit within max_w and max_h while maintaining aspect ratio.
+    Upscales small images and downscales large images."""
     h, w = img_bgr.shape[:2]
     s = compute_display_scale(w, h, max_w, max_h)
-    if s >= 0.999999:
+    if abs(s - 1.0) < 0.001:  # Already fits, no need to resize
         return img_bgr, 1.0
-    resized = cv2.resize(
-        img_bgr,
-        (int(round(w * s)), int(round(h * s))),
-        interpolation=cv2.INTER_AREA
-    )
+    
+    new_w, new_h = int(round(w * s)), int(round(h * s))
+    # Use INTER_AREA for downscaling, INTER_CUBIC for upscaling
+    interp = cv2.INTER_AREA if s < 1.0 else cv2.INTER_CUBIC
+    resized = cv2.resize(img_bgr, (new_w, new_h), interpolation=interp)
     return resized, s
 
 
@@ -171,7 +175,7 @@ class GUI:
             # ----------------------------
             print(green("Preparing UI..."))
             sw, sh = get_screen_size()
-            max_w, max_h = int(sw * 0.5), int(sh * 0.5)
+            max_w, max_h = int(sw * 0.7), int(sh * 0.7)
             self.img_disp, self.disp_scale_orig = resize_to_fit(self.img, max_w, max_h)
 
             # ----------------------------
@@ -392,7 +396,7 @@ class GUI:
 
             # resize to fit screen-ish (reuse your helpers)
             sw, sh = get_screen_size()
-            max_w, max_h = int(sw * 0.5), int(sh * 0.5)
+            max_w, max_h = int(sw * 0.7), int(sh * 0.7)
             vis, _ = resize_to_fit(vis, max_w, max_h)
 
             lines = [

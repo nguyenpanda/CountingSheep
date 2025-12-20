@@ -12,14 +12,22 @@ STAGES = [
 ]
 
 def compute_display_scale(img_w: int, img_h: int, max_w: int, max_h: int) -> float:
-    return float(min(max_w / img_w, max_h / img_h, 1.0))
+    """Compute scale to fit image within max dimensions.
+    Returns scale > 1 to enlarge small images, < 1 to shrink large images."""
+    return float(min(max_w / img_w, max_h / img_h))
 
 def resize_to_fit(img_bgr: np.ndarray, max_w: int, max_h: int):
+    """Resize image to fit within max_w and max_h while maintaining aspect ratio.
+    Upscales small images and downscales large images."""
     h, w = img_bgr.shape[:2]
     s = compute_display_scale(w, h, max_w, max_h)
-    if s >= 0.999999:
+    if abs(s - 1.0) < 0.001:  # Already fits, no need to resize
         return img_bgr, 1.0
-    resized = cv2.resize(img_bgr, (int(round(w * s)), int(round(h * s))), interpolation=cv2.INTER_AREA)
+    
+    new_w, new_h = int(round(w * s)), int(round(h * s))
+    # Use INTER_AREA for downscaling, INTER_CUBIC for upscaling
+    interp = cv2.INTER_AREA if s < 1.0 else cv2.INTER_CUBIC
+    resized = cv2.resize(img_bgr, (new_w, new_h), interpolation=interp)
     return resized, s
 
 def order_corners(pts: List[Tuple[float, float]]) -> np.ndarray:

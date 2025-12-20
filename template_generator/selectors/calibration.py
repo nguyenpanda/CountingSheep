@@ -13,7 +13,9 @@ class CalibrationResult:
 
 
 def compute_display_scale(img_w: int, img_h: int, max_w: int, max_h: int) -> float:
-    return float(min(max_w / img_w, max_h / img_h, 1.0))
+    """Compute scale to fit image within max dimensions.
+    Returns scale > 1 to enlarge small images, < 1 to shrink large images."""
+    return float(min(max_w / img_w, max_h / img_h))
 
 
 class CalibrationSelector:
