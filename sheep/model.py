@@ -194,7 +194,7 @@ class AutoDetectBackGroundModel:
     def __init__(self):
         self.bg_contour_model = ForwardModel([
 			OpenAsHSV(),
-            # CropVertical([0, 0.7]),
+            CropVertical([0, 0.7]),
 			InRange([0, 0, 0], [180, 255, 100]),
 			Closing(np.ones((15, 15), np.uint8), iter=1),
 			Opening(np.ones((50, 50), np.uint8), iter=1),
