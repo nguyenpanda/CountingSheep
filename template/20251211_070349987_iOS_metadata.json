@@ -1,0 +1,18 @@
+{
+  "image_file": "D:\\HCMUT\\HK251\\ComputerVision\\Spreading\\20251211\\20251211_070349987_iOS.jpg",
+  "mm_per_px": 0.13673866923496783,
+  "template_size": [
+    183,
+    1523
+  ],
+  "template_bbox": [
+    353,
+    55,
+    183,
+    1523
+  ],
+  "output_size": [
+    1755,
+    2266
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "image_file": "D:\\HCMUT\\HK251\\ComputerVision\\Spreading\\a4_paper3\\Nguyen.jpeg",
+  "mm_per_px": 0.0775193798449612,
+  "template_size": [
+    2750,
+    333
+  ],
+  "template_bbox": [
+    600,
+    1511,
+    2750,
+    333
+  ],
+  "output_size": [
+    4065,
+    3068
+  ]
+}
