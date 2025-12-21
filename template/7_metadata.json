@@ -1,0 +1,18 @@
+{
+  "image_file": "D:\\HCMUT\\HK251\\ComputerVision\\Spreading\\a4_paper2\\7.jpeg",
+  "mm_per_px": 0.08498784336409522,
+  "template_size": [
+    1991,
+    303
+  ],
+  "template_bbox": [
+    1988,
+    7218,
+    1991,
+    303
+  ],
+  "output_size": [
+    6284,
+    8341
+  ]
+}

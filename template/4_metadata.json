@@ -1,0 +1,18 @@
+{
+  "image_file": "D:\\HCMUT\\HK251\\ComputerVision\\Spreading\\20250903\\C1\\4.jpg",
+  "mm_per_px": 0.13401562643144133,
+  "template_size": [
+    1520,
+    188
+  ],
+  "template_bbox": [
+    561,
+    1470,
+    1520,
+    188
+  ],
+  "output_size": [
+    2270,
+    1817
+  ]
+}

@@ -136,14 +136,66 @@ class FloodFill(Model):
         cv2.floodFill(inv, ff_mask, (0, 0), (255, 255, 255))
         inv_filled = cv2.bitwise_not(ff_mask[1:-1, 1:-1])
         return img | inv_filled
+    
+    
+class CropVertical(Model):
+    
+    def __init__(self, scale: list[float]):
+        self.h1 = scale[0]
+        self.h2 = scale[1]
+        assert 0 <= self.h1 <= 1, f'[CropVertical] scale value must in range [0, 1]'
+        assert 0 <= self.h2 <= 1, f'[CropVertical] scale value must in range [0, 1]'
+    
+    def __call__(self, img) -> MatLike | None:
+        h = img.shape[0]
+        return img[int(h * self.h1):int(h * self.h2), ...]
+    
+    
+class CropHorizontal(Model):
+    
+    def __init__(self, scale: list[float]):
+        self.w1 = scale[0]
+        self.w2 = scale[1]
+        assert 0 <= self.w1 <= 1, f'[CropHorizontal] scale value must in range [0, 1]'
+        assert 0 <= self.w2 <= 1, f'[CropHorizontal] scale value must in range [0, 1]'
+    
+    def __call__(self, img) -> MatLike | None:
+        if img.ndim == 2:
+            img = np.expand_dims(img, axis=2)
+        w = img.shape[1]
+        return img[:, int(w * self.w1):int(w * self.w2), :]
 
+
+class Crop(Model):
+    
+    def __init__(self, hscale: list[float], wscale: list[float]):
+        self.w1 = wscale[0]
+        self.w2 = wscale[1]
+        self.h1 = hscale[0]
+        self.h2 = hscale[1]
+        assert 0 <= self.h1 <= 1, f'[Crop] scale value must in range [0, 1]'
+        assert 0 <= self.h2 <= 1, f'[Crop] scale value must in range [0, 1]'
+        assert 0 <= self.w1 <= 1, f'[Crop] scale value must in range [0, 1]'
+        assert 0 <= self.w2 <= 1, f'[Crop] scale value must in range [0, 1]'
+        
+    def __call__(self, img) -> MatLike | None:
+        if img.ndim != 3:
+            img = np.expand_dims(img, axis=2)
+        h, w, c = img.shape
+        return img[
+            int(h * self.h1):int(h * self.h2), 
+            int(w * self.w1):int(w * self.w2), 
+            :
+        ]
+        
 
 class AutoDetectBackGroundModel:
 
     def __init__(self):
         self.bg_contour_model = ForwardModel([
 			OpenAsHSV(),
-			InRange([0, 0, 0], [180, 255, 70]),
+            # CropVertical([0, 0.7]),
+			InRange([0, 0, 0], [180, 255, 100]),
 			Closing(np.ones((15, 15), np.uint8), iter=1),
 			Opening(np.ones((50, 50), np.uint8), iter=1),
 		], save_step=False)
@@ -161,6 +213,7 @@ class AutoDetectBackGroundModel:
         
         y2 = LargestContours.draw(np.zeros_like(y1), largest_contour)
         return largest_contour, y2
+
 
 class SpreadSegmentModel:
     
