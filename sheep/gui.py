@@ -342,11 +342,10 @@ class GUI:
                             
                             print(
                                 f'Contour of {blue(self.img_paths[self.current_idx])}:\n'
+                                f'  Scale: {blue(areas["mm_per_px"])} mm/px\n'
                                 f'  Area: {blue(areas["area_px2"])} pixel²\n'
                                 f'  Area: {blue(areas["area_mm2"])} mm²\n'
-                                f'  Area: {blue(areas["area_cm2"])} cm²\n'
-                                f'  Scale: {blue(areas["mm_per_px"])} mm/px\n'
-                                f'  Relative error: {blue( (areas["area_mm2"]-625) / 625 * 100)} %\n' 
+                                f'  Relative error: {blue( (areas["area_mm2"]- 62500) / 62500 * 100)} %\n' 
                             )
                             break
                         elif kk == ord('b'):
