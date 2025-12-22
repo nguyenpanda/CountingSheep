@@ -1,9 +1,15 @@
+import time
 from .processor import ImageProcessor
 from .SIFT import SiftRulerRectifier
 from .utils import order_points, color_for_idx
 import cv2
 import numpy as np
-from nguyenpanda.swan import green, blue, yellow
+
+from pathlib import Path
+from nguyenpanda.swan import green, blue, yellow, c4
+
+def cyan(text) -> str:
+    return c4['c'] + str(text) + c4.reset
 
 
 def get_screen_size():
@@ -40,10 +46,34 @@ def resize_to_fit(img_bgr, max_w, max_h):
     return resized, s
 
 
+def auto_increment_path(path: str | Path) -> Path:
+    """If path exists, append _1, _2, etc. to create a new unique path."""
+    p = Path(path)
+    if not p.exists():
+        return Path(p)
+    
+    stem = p.stem
+    suffix = p.suffix
+    parent = p.parent
+
+    i = 1
+    while True:
+        new_name = f"{stem}_{i}{suffix}"
+        new_path = parent / new_name
+        if not new_path.exists():
+            return Path(new_path)
+        i += 1
+        
+
 class GUI:
+    
+    FILE_NAME_RESULTS_CSV = "results.csv"
+    
 
     def __init__(self, img_paths, 
                 templates_path="./template",
+                output_path=f"./output/{time.strftime('%Y%m%d_%H%M%S')}",
+                csv_mode=False,
                 topk=3):
         self.img_paths = img_paths
         self.topk = topk
@@ -71,6 +101,11 @@ class GUI:
         self.base_disp = None      # resized display version of base
         self.disp_scale = 1.0
         self.disp_scale_orig = 1.0  # scale for original image display
+        
+        self.output_path = Path(output_path)
+        self.output_path.mkdir(parents=True, exist_ok=True)
+        print(green(f'Output directory: {self.output_path}'))
+        self.csv_mode = csv_mode
 
     # ----------------------------
     # Scale handlers (display <-> base)
@@ -163,7 +198,7 @@ class GUI:
     def run(self):
 
         while 0 <= self.current_idx < len(self.img_paths):
-            print(green(f"\nProcessing image {self.current_idx + 1}/{len(self.img_paths)}: {self.img_paths[self.current_idx]}"))
+            print(f"\nProcessing image {self.current_idx + 1:>3}/{len(self.img_paths)}: {cyan(self.img_paths[self.current_idx])}")
             self.img = cv2.imread(str(self.img_paths[self.current_idx]))
             if self.img is None:
                 print(yellow(f"Failed to read: {self.img_paths[self.current_idx]}"))
@@ -173,7 +208,7 @@ class GUI:
             # ----------------------------
             # Resize original image for display
             # ----------------------------
-            print(green("Preparing UI..."))
+            print('\tPreparing UI...')
             sw, sh = get_screen_size()
             max_w, max_h = int(sw * 0.7), int(sh * 0.7)
             self.img_disp, self.disp_scale_orig = resize_to_fit(self.img, max_w, max_h)
@@ -184,8 +219,10 @@ class GUI:
             template_confirmed = False
             cv2.namedWindow('Image', cv2.WINDOW_AUTOSIZE)
             cv2.namedWindow('Template Selector', cv2.WINDOW_AUTOSIZE)
+            cv2.moveWindow('Template Selector', int(sw / 3.2), 0)
             
-            print(green("Select template and confirm. Keys: n/p: switch, 1-9: pick, y/Enter: confirm, q: quit"))
+            print('\tSelect template and confirm. Keys: n/p: switch, 1-9: pick, y/Enter: confirm, q: quit')
+            action = None
             while not template_confirmed:
                 # Main window: show original image
                 cv2.imshow('Image', self.img_disp)
@@ -229,11 +266,29 @@ class GUI:
                     idx = (k - ord('1'))
                     if idx < self.ruler_rectifier.template_count():
                         self.ruler_rectifier.set_template(idx)
-
+                        
+                elif k == ord('s'):
+                    action = 'skip'
+                    break
+                
+                elif k == ord('b'):
+                    action = 'back'
+                    break
+                    
+            if action == 'skip':
+                print(yellow(f'Image skipped by user, path {self.img_paths[self.current_idx]}'))
+                self.current_idx += 1
+                continue
+            
+            elif action == 'back':
+                print(yellow(f'Going back to previous image'))
+                self.current_idx = max(0, self.current_idx - 1)
+                continue
+                
             # ----------------------------
             # SIFT rectification (base image for detection + UI)
             # ----------------------------
-            print(green("Performing SIFT-based ruler rectification..."))
+            print('\tPerforming SIFT-based ruler rectification...')
             rect_res = self.ruler_rectifier.rectify(
                 self.img,
                 expand_canvas=True,  # no cropping
@@ -249,12 +304,12 @@ class GUI:
             # ----------------------------
             # Detect
             # ----------------------------
-            print(green("Starting selection UI..."))
+            print('\tStarting selection UI...')
             self.points = []
             self.use_model = True
 
             self.points, auto_contours, ranks, best_rank = self.processor.auto_detect(self.base)
-            print(f"Auto-detected {len(self.points)} points using model")
+            print(f'\tAuto-detected {len(self.points)} points using model')
             self.img_display = self.draw_overlay(
                 self.base_disp,
                 self.points,
@@ -268,7 +323,6 @@ class GUI:
             cv2.setMouseCallback('Select', self.mouse_callback)
 
             action = None
-            print(green("Instructions:"))
             while True:
                 cv2.imshow('Select', self.img_display)
                 k = cv2.waitKey(1) & 0xFF
@@ -340,19 +394,36 @@ class GUI:
                             # Compute area using calibration factor
                             areas = self.ruler_rectifier.compute_contour_area(chosen)
                             
-                            print(
+                            output = (
                                 f'Contour of {blue(self.img_paths[self.current_idx])}:\n'
                                 f'  Scale: {blue(areas["mm_per_px"])} mm/px\n'
                                 f'  Area: {blue(areas["area_px2"])} pixel²\n'
                                 f'  Area: {blue(areas["area_mm2"])} mm²\n'
-                                f'  Relative error: {blue( (areas["area_mm2"]- 62500) / 62500 * 100)} %\n' 
+                                # f'  Relative error: {blue( (areas["area_mm2"]- 62500) / 62500 * 100)} %\n' 
                             )
+                            print(output)
+                            
+                            # Save output to csv file compatible format
+                            output_file = Path(self.output_path) / GUI.FILE_NAME_RESULTS_CSV
+                            output_file = auto_increment_path(output_file) if not self.csv_mode else output_file
+                            header_needed = not output_file.exists()
+                            csv_header = "image,area_mm2,scale_mm_per_px,area_px2\n"
+                            csv_line = f"{self.img_paths[self.current_idx]},{areas['area_mm2']},{areas['mm_per_px']},{areas['area_px2']}\n"
+                            
+                            with open(output_file, 'a' if self.csv_mode else 'w') as f:
+                                if header_needed:
+                                    f.write(csv_header)
+                                f.write(csv_line)
+                            
+                            print(green(f'Results saved to {output_file}'))
                             break
+                        
                         elif kk == ord('b'):
                             action = 'back'
                             break
                         elif kk == ord('u'):
                             action = 'undo'
+                            print(yellow(f'Undoing current selection'))
                             break
                         elif kk == ord('q'):
                             action = 'quit'
@@ -362,17 +433,34 @@ class GUI:
                 elif k == ord('q'):
                     action = 'quit'
                     break
+                
+                elif k == ord('s'):
+                    action = 'skip'
+                    break
+                
+                elif k == ord('b'):
+                    action = 'back'
+                    break
+                        
+                elif k == ord('u'):
+                    action = 'undo'
+                    break
 
             cv2.destroyAllWindows()
 
             if action == 'next':
                 self.current_idx += 1
             elif action == 'undo':
+                print(yellow(f'Undoing current selection'))
                 self.current_idx = self.current_idx
             elif action == 'back':
+                print(yellow(f'Going back to previous image'))
                 self.current_idx = max(0, self.current_idx - 1)
             elif action == 'quit':
                 break
+            elif action == 'skip':
+                print(yellow(f'Image skipped by user, path {self.img_paths[self.current_idx]}'))
+                self.current_idx += 1
     
     def _show_template_selector(self):
         """

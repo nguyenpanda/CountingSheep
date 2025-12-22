@@ -1,9 +1,13 @@
 import random
 import argparse
 from pathlib import Path
+import time
 from nguyenpanda.swan import red, green
 
 import sheep
+
+IMG_EXTENSIONS = ('.jpg', '.jpeg', '.png', '.bmp', '.tiff', '.tif')
+
 
 def get_screen_size():
     try:
@@ -36,6 +40,21 @@ def main():
         '--shuffle', action='store_true',
         help='Shuffle images before running the GUI'
     )
+    parser.add_argument(
+        '--output', '-o',
+        type=str,
+        default=f'output/{time.strftime("%Y%m%d_%H%M%S")}',
+        help='Output directory for results'
+    )
+    parser.add_argument(
+        '--file', '-f', 
+        type=str,
+        help='Process a single image file instead of a dataset folder'
+    )
+    parser.add_argument(
+        '--csv', action='store_true',
+        help='Result output in a single CSV file instead of separate files per image'
+    )
     args = parser.parse_args()
 
     dataset_path = Path(args.dataset)
@@ -43,14 +62,16 @@ def main():
         print(red(f'Dataset folder "{dataset_path}" does not exist or is not a directory.'))
         return
 
-    # Grab all image files (jpg, jpeg, png, bmp, tiff, etc.)
-    IMG_ROOT = sorted(list(dataset_path.glob('**/*.jpg')) +
-                      list(dataset_path.glob('**/*.jpeg')) +
-                      list(dataset_path.glob('**/*.png')) +
-                      list(dataset_path.glob('**/*.bmp')) +
-                      list(dataset_path.glob('**/*.tiff')) +
-                      list(dataset_path.glob('**/*.tif')))
-    # IMG_ROOT = [Path("D:\\HCMUT\\HK251\\ComputerVision\\Spreading\\20251002\\C1\\33.jpg")]
+    if args.file:
+        img_path = Path(args.file)
+        if not img_path.exists() or not img_path.is_file():
+            print(red(f'Image file "{img_path}" does not exist or is not a file.'))
+            return
+        IMG_ROOT = [img_path]
+    else:
+        IMG_ROOT = [p for p in dataset_path.rglob('*') if p.suffix.lower() in IMG_EXTENSIONS]
+        IMG_ROOT = sorted(IMG_ROOT)
+        
     if not IMG_ROOT:
         print(red(f'No images found in "{dataset_path}"'))
         return
@@ -60,7 +81,7 @@ def main():
         print(green('Images shuffled.'))
 
     print(green('Launching Sheep GUI App...'))
-    gui = sheep.gui.GUI(IMG_ROOT, topk=args.topk)
+    gui = sheep.gui.GUI(IMG_ROOT, topk=args.topk, output_path=args.output, csv_mode=args.csv)
     try:
         gui.run()
     except Exception as e:
