@@ -219,9 +219,10 @@ class GUI:
             template_confirmed = False
             cv2.namedWindow('Image', cv2.WINDOW_AUTOSIZE)
             cv2.namedWindow('Template Selector', cv2.WINDOW_AUTOSIZE)
-            cv2.moveWindow('Template Selector', int(sw * 0.5), int(sh * 0.1))
+            cv2.moveWindow('Template Selector', int(sw / 3.2), 0)
             
             print('\tSelect template and confirm. Keys: n/p: switch, 1-9: pick, y/Enter: confirm, q: quit')
+            action = None
             while not template_confirmed:
                 # Main window: show original image
                 cv2.imshow('Image', self.img_disp)
@@ -265,7 +266,25 @@ class GUI:
                     idx = (k - ord('1'))
                     if idx < self.ruler_rectifier.template_count():
                         self.ruler_rectifier.set_template(idx)
-
+                        
+                elif k == ord('s'):
+                    action = 'skip'
+                    break
+                
+                elif k == ord('b'):
+                    action = 'back'
+                    break
+                    
+            if action == 'skip':
+                print(yellow(f'Image skipped by user, path {self.img_paths[self.current_idx]}'))
+                self.current_idx += 1
+                continue
+            
+            elif action == 'back':
+                print(yellow(f'Going back to previous image'))
+                self.current_idx = max(0, self.current_idx - 1)
+                continue
+                
             # ----------------------------
             # SIFT rectification (base image for detection + UI)
             # ----------------------------
@@ -397,8 +416,8 @@ class GUI:
                                 f.write(csv_line)
                             
                             print(green(f'Results saved to {output_file}'))
-                            
                             break
+                        
                         elif kk == ord('b'):
                             action = 'back'
                             break
@@ -420,13 +439,11 @@ class GUI:
                     break
                 
                 elif k == ord('b'):
-                            action = 'back'
-                            print(yellow(f'Going back to previous image'))
-                            break
+                    action = 'back'
+                    break
                         
                 elif k == ord('u'):
                     action = 'undo'
-                    print(yellow(f'Undoing current selection'))
                     break
 
             cv2.destroyAllWindows()
@@ -434,6 +451,7 @@ class GUI:
             if action == 'next':
                 self.current_idx += 1
             elif action == 'undo':
+                print(yellow(f'Undoing current selection'))
                 self.current_idx = self.current_idx
             elif action == 'back':
                 print(yellow(f'Going back to previous image'))
